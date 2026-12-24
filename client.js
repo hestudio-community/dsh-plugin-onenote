@@ -217,9 +217,7 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = React.useState(null)
       const [error, setError] = React.useState(null)
       const [copied, setCopied] = React.useState(false)
-      const alive = React.useRef(true)
-
-      React.useEffect(() => () => { alive.current = false }, [])
+      const alive = React.useRef(null)
 
       const applyState = React.useCallback((next) => {
         if (!alive.current) return
@@ -245,11 +243,17 @@ window.__ModuleLoader__.load({
       }, [])
 
       const load = React.useCallback(async () => {
+        const mount = alive.current
         const next = await call('/state')
-        applyState(next)
+        if (mount === alive.current) applyState(next)
       }, [applyState])
 
-      React.useEffect(() => { load() }, [load])
+      React.useEffect(() => {
+        // Strict Mode replays effects with the same ref but a new request.
+        alive.current = Symbol('mount')
+        load()
+        return () => { alive.current = null }
+      }, [load])
 
       // While a device code is outstanding, poll once every few seconds. The Host
       // answers immediately, so this never holds a request open.

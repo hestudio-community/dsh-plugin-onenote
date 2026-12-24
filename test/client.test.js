@@ -11,11 +11,12 @@ import { join } from 'node:path';
  * Plugins page dispatches, and the locale dictionaries both languages need.
  */
 
-function loadClient() {
+function loadClient(fetch) {
   const source = readFileSync(join(import.meta.dirname, '..', 'client.js'), 'utf8');
   const box = {};
   // The bundle only touches `window.__ModuleLoader__` at load time.
   const sandbox = {
+    fetch,
     window: { __ModuleLoader__: { load: (mod) => { box.mod = mod; } } },
     console,
   };
@@ -106,6 +107,42 @@ test('the summary view is a single line of text', () => {
   const summary = Component({ view: 'summary' });
   assert.equal(typeof summary, 'string');
   assert.ok(summary.length > 20);
+});
+
+test('effect replay accepts only the active settings request', async () => {
+  const requests = [];
+  const mod = loadClient(() => new Promise((resolve) => requests.push(resolve)));
+  const { React } = hooksHarness();
+  const effects = [];
+  const updates = [];
+  React.useEffect = (setup) => effects.push(setup);
+  React.useState = (initial) => [initial, (value) => updates.push(value)];
+  let Card;
+  mod.factory(() => React).apply({
+    effect: (fn) => fn(),
+    locale: { register: () => () => {} },
+    slots: { inject: (_, cb) => cb(), register: (_, card) => { Card = card; } },
+  });
+  Card({ view: 'page' });
+  const mount = () => {
+    const cleanups = effects.map((setup) => setup());
+    return () => cleanups.forEach((cleanup) => cleanup?.());
+  };
+  const respond = async (index) => {
+    requests[index]({ text: async () => '{"ok":true,"signedIn":false}' });
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  mount()();
+  const unmount = mount();
+  await respond(1);
+  assert.ok(updates.some((value) => value?.phase === 'ready'));
+  updates.length = 0;
+  await respond(0);
+  assert.equal(updates.length, 0);
+  unmount();
+  mount()();
+  await respond(2);
+  assert.equal(updates.length, 0);
 });
 
 test('the page view renders a sign-in affordance while signed out', () => {

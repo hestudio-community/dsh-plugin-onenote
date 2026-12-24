@@ -51,7 +51,7 @@ test('the DSH ranges admit prerelease builds of the supported line', () => {
   // tag. `^0.2.0-0` therefore dropped every 0.2.1-rc build — the harness line
   // users actually run — and npm answered with ERESOLVE. The explicit branches
   // are the fix; pinning them here keeps a later "tidy-up" from reinstating it.
-  const range = '>=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.3.0-0';
+  const range = '>=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.3.0-0 || ^0.3.0-rc.5';
   assert.equal(manifest.engines.dsh, range);
   assert.equal(manifest.peerDependencies['@deepseek-ai/dsh-tools'], range);
   // Nothing imports cordis; an unused peer is one more range that can drift.
