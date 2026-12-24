@@ -10,8 +10,7 @@ OneNote does not support app-only authentication. A signed-in user is mandatory,
 and the delegated `Notes.Read` scope is the least privilege that works.
 
 The plugin uses the **device-code** flow because it needs no listening socket, no
-client secret, and no browser automation. It behaves identically on macOS,
-Windows, and a remote shell.
+client secret, or browser automation.
 
 | Step | Request |
 | --- | --- |
@@ -21,8 +20,8 @@ Windows, and a remote shell.
 
 Scopes: `offline_access Notes.Read User.Read`.
 
-- `offline_access` is what makes a refresh token available; without it the user
-  would sign in again every hour.
+- `offline_access` allows the plugin to request a refresh token so the user
+  need not sign in again whenever the access token expires.
 - `User.Read` is used only to name the account in the card and the prompt.
 - `Notes.Read` is read-only. The plugin never requests a write scope, so it
   cannot modify or delete a note even if it tried.
@@ -37,7 +36,7 @@ The token endpoint answers with one of:
 
 | `error` | Meaning | Plugin behavior |
 | --- | --- | --- |
-| `authorization_pending` | The user has not finished in the browser. | Report `pending`; the card polls again in 3 s. |
+| `authorization_pending` | The user has not finished in the browser. | Report `pending`; the card continues polling. |
 | `slow_down` | Polling too fast. | Add 5 s to the stored interval and persist it. |
 | `authorization_declined` | The user refused. | Clear the pending attempt; report the refusal. |
 | `expired_token` | The code expired. | Clear the pending attempt; ask for a new start. |
@@ -47,23 +46,18 @@ The token endpoint answers with one of:
 
 ### 1.1.1 Browser-side error: `missing 'redirect_uri' input parameter`
 
-When a user visits `microsoft.com/devicelogin` and enters the user code, choosing
-Passkey / Windows Hello / biometric authentication directly without entering the
-account name first can trigger a Microsoft identity service anomaly: Microsoft
-treats the request as an interactive browser flow and complains that `redirect_uri`
-was not passed. The fix for the user is to type the account email explicitly before
-authenticating, or perform the verification in an InPrivate / Incognito browser window.
+If Microsoft reports a missing `redirect_uri` during device verification,
+enter the account email before choosing an authentication method. If the
+error persists, retry in a private browser window.
 
-`pollDeviceCodeOnce` performs exactly one token request. `pollDeviceCode` loops
-over it for callers that want to block (there are none in the shipped paths; the
-loop exists for a future CLI). The card never blocks because it uses the
-single-shot function.
+The card uses `pollDeviceCodeOnce` for a single token request per poll.
+`pollDeviceCode` repeats the request for callers that wait for completion.
 
 ### 1.2 Token lifetime
 
-An access token is treated as expired 60 seconds before its stated expiry, so a
-request never races the deadline. When it is expired, `requireAccessToken`
-refreshes with the stored refresh token and writes the new pair before returning.
+`EXPIRY_SKEW_MS` in `src/auth.js` defines how early the plugin treats a token
+as expired to reduce the risk of expiry during a request. `requireAccessToken`
+uses the refresh token and saves the new pair before returning.
 A refresh failure clears the tokens and reports that the user must sign in again.
 
 `signInSummary().signedIn` therefore answers *"can this session still read?"*, not
@@ -89,9 +83,8 @@ Base URL: `https://graph.microsoft.com/v1.0`.
 | Page metadata | `GET /me/onenote/pages/{id}?$select=...&$expand=parentSection,parentNotebook` | Supplies the owning notebook for the consent check. |
 | Page content | `GET /me/onenote/pages/{id}/content` with `Accept: text/html` | Returns OneNote's HTML dialect. |
 
-`$select` and `$expand` are always explicit. Leaving them to the service default
-produced payloads that omitted `parentNotebook`, which made the consent check
-impossible; pinning the projection fixed that.
+Explicitly request `parentNotebook` when resolving ownership. Without it,
+the service cannot authorize the read.
 
 ### 2.1 `$expand` takes no nested `select`
 
@@ -104,10 +97,7 @@ $expand=parentNotebook(select=id,displayName)
   Term '(select=id,displayName)' is not valid in a $select or $expand expression.
 ```
 
-That form was in use for every page and section read, so **all** of
-`onenote_list_pages`, `onenote_read_page`, and `onenote_search` failed with a
-Graph 400 before returning anything. The bare expansion is accepted and already
-returns the parent's `id`, `displayName`, and `lastModifiedDateTime`:
+Use the bare expansion for page queries. It returns the parent ID and display name:
 
 ```text
 $expand=parentSection,parentNotebook        # correct
@@ -124,35 +114,29 @@ parentNotebook without a nested select` in `test/service.test.js` pins it.
 
 A rejected OData expression is a plugin defect, never a permission or network
 failure. `src/graph-client.js` maps a 400 whose message matches *Parsing OData
-Select and Expand* to a message that says so and names the recovery step
-(update the plugin, then restart DeepSeek Harness), because re-authenticating
-cannot change a query string.
+Select and Expand* to a recovery message: update the plugin and restart
+DeepSeek Harness. Signing in again cannot repair the query. Follow the
+[verification requirements](testing.md#graph-and-parser-verification).
 
 ### 2.2 Pagination
 
-`requestCollection` follows `@odata.nextLink` for at most 5 pages. The cap exists
-so one very large notebook cannot stall a turn. A truncated listing is reported
-as a smaller page count, not as an error.
+`requestCollection` follows `@odata.nextLink` up to `MAX_PAGES` in
+`src/graph-client.js`. Reaching the cap returns a partial collection rather
+than an error.
 
 ## 3. Why search is client-side
 
-OneNote's `GET /me/onenote/pages?$search=` was decommissioned on 5 May 2024 for
-consumer notebooks
-([announcement](https://devblogs.microsoft.com/microsoft365dev/onenote-get-pagessearch-api-deprecation))
-and has no replacement. `service.search` therefore:
+Microsoft [retired OneNote page search](https://devblogs.microsoft.com/microsoft365dev/onenote-get-pagessearch-api-deprecation)
+for consumer notebooks. `service.search` uses the limits in `src/service.js`:
 
-1. lists page metadata per **allowed** notebook (up to 300 pages per notebook);
-2. sorts candidates by `lastModifiedDateTime` descending;
-3. matches titles locally and returns those first;
-4. opens at most 15 page bodies, in that same order, to match opening text, and
-   returns a 220-character snippet around the first hit.
+1. Collect metadata for up to `SEARCH_PAGE_SCAN` pages per allowed notebook.
+2. Sort candidates by `lastModifiedDateTime`, newest first.
+3. Match titles locally and return title matches first.
+4. Scan at most `SEARCH_BODY_SCAN` recent candidate bodies for matching text.
+   `SEARCH_SNIPPET_CHARS` controls the excerpt around the first match.
 
-Consequences, which are documented for users in `README.md`:
-
-- Title matches are complete for the scanned page set.
-- Body matches only consider the 15 most recently modified candidate pages.
-- A very large notebook beyond the 300-page scan will not have older pages
-  considered.
+Pages outside the metadata scan cannot match. Pages outside the body scan
+can still match by title if their metadata was collected.
 
 Every request in this path is scoped to an allowed notebook, so search cannot
 widen visibility.
@@ -163,12 +147,12 @@ widen visibility.
 
 | Status | Error | Message strategy |
 | --- | --- | --- |
-| 401 | `OneNoteAuthError` (`SIGN_IN_REQUIRED`) | Name the settings card as the recovery step. |
+| 401 | `OneNoteAuthError` with code `SIGN_IN_REQUIRED` | Name the settings card as the recovery step. |
 | 403 | `GraphError` | Include Graph's reason; suggest a permission problem. |
 | 404 | `GraphError` | Tell the caller to re-list, because ids changed. |
 | 429 | `GraphError` | Include `Retry-After` when present. |
 | 5xx | `GraphError` | Say the service failed and to retry shortly. |
-| Network | `GraphError` (`NETWORK`) | Say the network failed. |
+| Network | `GraphError` with code `NETWORK` | Say the network failed. |
 
 `service.describeFailure` renders all of these, plus consent denials, into one
 sentence for a tool result or a card message.
@@ -177,14 +161,13 @@ sentence for a tool result or a card message.
 
 A full round trip needs a real account. To exercise the code without one, the
 test suites replace `globalThis.fetch` with a router keyed on the parsed URL; see
-[docs/developer/testing.md](testing.md). A manual check is possible from the
-harness:
+[Testing](testing.md). For a manual check, set `DSH_ORIGIN` to the running
+harness origin, including the scheme and port:
 
 ```bash
-curl -s http://127.0.0.1:49289/api/onenote/state
+curl -s "$DSH_ORIGIN/api/onenote/state"
 curl -s -X POST -H 'content-type: application/json' -d '{}' \
-  http://127.0.0.1:49289/api/onenote/device-code/start
+  "$DSH_ORIGIN/api/onenote/device-code/start"
 ```
 
-The second call returns a real user code, which is the fastest way to confirm
-that the configured client id is accepted by Microsoft.
+A successful start request returns a user code. It does not complete sign-in.

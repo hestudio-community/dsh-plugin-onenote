@@ -114,7 +114,7 @@ Rules the card relies on:
 4. **A wrong method answers 405** with `{ ok: false, error }`.
 5. **The routes mount only once `webServer` is ACTIVE.** `index.js` registers
    them from `ctx.inject(['webServer'], ...)`; a one-shot `ctx.get` in `apply`
-   races the Loader and drops all five. When that happens the request reaches
+   races the Loader and drops all routes. When that happens the request reaches
    Connection's `/api` prefix instead, which answers a plain-text `401`, and the
    card reports it with the HTTP status plus the first line of the body, then
    tells the user to restart. See
@@ -141,8 +141,9 @@ The component renders exactly one of these, in this order of precedence:
 | signed out | No session | An explanation and a sign-in button. |
 | signed in | A session exists | The account, a sign-out button, the notebook checkbox list, and save / allow-none controls. |
 
-While a device code is outstanding the card polls `GET /device-code` every 3
-seconds. On `signed-in` it replaces the whole state; on `expired` it stops and
+While a device code is outstanding, the card polls `GET /device-code` at the
+interval defined in `client.js`. On `signed-in` it replaces the entire state.
+On `expired` it stops and
 shows the recovery text. The interval is cleared on unmount and whenever the
 pending state ends.
 
@@ -160,10 +161,10 @@ The card inherits the host theme. Rules:
 - Styles are injected as a `<style>` element rendered inside the component, so
   unmounting removes them.
 - Class names are prefixed `dsh-onenote-`.
-- Spacing and type sizes follow the host: 13 px body, 12 px captions, 8–10 px
-  radii, 30 px controls.
+- Match the spacing, typography, corner radii and control heights defined by
+  the shared card styles in `client.js`.
 
-Available tokens (from the Client `Theme` inspect provider): `bg-base`,
+The Client `Theme` inspect provider lists these tokens: `bg-base`,
 `bg-layer-1`, `bg-layer-2`, `bg-overlay`, `border-l1`, `border-l2`,
 `brand-primary`, `button-primary-fill`, `button-primary-hover`,
 `label-primary`, `label-primary-foreground`, `label-secondary`, `link`,
@@ -171,7 +172,7 @@ Available tokens (from the Client `Theme` inspect provider): `bg-base`,
 `state-warn-primary`, `specific-sidebar-fill`.
 
 `brand-primary` is a *brand* colour, not a button fill. Use it for accents that
-sit on a neutral background (links, checked states); use
+sit on a neutral background, such as links and checked states. Use
 `button-primary-fill` / `button-primary-hover` for a filled control.
 
 `test/client.test.js` fails on any literal colour in `CSS` and pins the primary

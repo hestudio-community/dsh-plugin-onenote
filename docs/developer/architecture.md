@@ -14,16 +14,7 @@ registered through `ctx.effect` is disposed.
 
 This package is a **bundle**: a package whose `package.json` declares
 `dsh.bundle.patch`. Installing it appends the bundle to the profile's bundle
-list, and the bundle's patch inserts exactly one row:
-
-```yaml
-- insert:
-    - id: onenote
-      name: 'dsh-plugin-onenote'
-      config:
-        clientId: a2e9773e-e783-4e5c-83ff-8c627eec0e6e
-        tenant: common
-```
+list. `cordis.patch.yml` defines the `onenote` row and its default configuration.
 
 The `config` block is replaced wholesale by any later patch layer that targets
 `id: onenote`; it is never deep-merged. A user who wants a different Azure app
@@ -58,8 +49,8 @@ export function apply(ctx, rawConfig) {
   const config = resolveConfig(rawConfig, { warn });
   const service = createOneNoteService(config);
 
-  const disposers = registerTools(ctx, service);   // four read-only tools
-  ctx.inject(['webServer'], (scoped) => {           // five /api/onenote/* routes
+  const disposers = registerTools(ctx, service);   // read-only tools
+  ctx.inject(['webServer'], (scoped) => {           // /api/onenote/* routes
     installRoutes(scoped, service);                // mounted once the service is ACTIVE
   });
   const section = systemPrompt.section({ ... });   // one prompt paragraph
@@ -84,7 +75,7 @@ Three properties matter:
    Do not replace that callback with a one-shot `ctx.get('webServer')` inside
    `apply`. The Loader starts every row concurrently and the `webserver` row
    stays LOADING while it binds its socket, so the strict read answers
-   `undefined` and all five routes are dropped without a trace. The card then
+   `undefined` and all routes are dropped without a trace. The card then
    falls through to Connection's `/api` prefix, which answers a plain-text
    `401`, and it renders an error instead of the sign-in form. This is not
    hypothetical: it is the defect that
@@ -125,13 +116,13 @@ knows both exist.
 ```text
 card  ──POST /api/onenote/device-code/start──> routes.beginSignIn
                                                   │ service.beginSignIn
-                                                  ├─ auth.startDeviceCode  (login.microsoftonline.com)
+                                                  ├─ auth.startDeviceCode → login.microsoftonline.com
                                                   └─ state.writePendingSignIn
-card  ──GET  /api/onenote/device-code (every 3 s)─> routes.pollSignIn
+card  ──GET  /api/onenote/device-code ───────────> routes.pollSignIn
                                                   │ service.pollSignIn
-                                                  ├─ auth.pollDeviceCodeOnce (one token request)
+                                                  ├─ auth.pollDeviceCodeOnce → one token request
                                                   ├─ auth.writeTokens
-                                                  └─ service.completeSignIn  (GET /me)
+                                                  └─ service.completeSignIn → GET /me
 ```
 
 The attempt is persisted between the two calls because they are separate HTTP
@@ -142,7 +133,7 @@ the card can show a live countdown instead of a stalled request.
 
 ```text
 tool  ──> service.readPage
-            ├─ graph.getPageMeta   (expands parentNotebook)
+            ├─ graph.getPageMeta → expands parentNotebook
             ├─ permissions.assertNotebookAllowed(meta.notebookId)
             ├─ graph.getPageContent
             └─ parser.renderPage
@@ -158,21 +149,18 @@ notebook.
 `parser.renderPage` tokenizes the HTML OneNote returns; it never fetches media,
 so an image contributes only its alt text.
 
-One rule is load-bearing: a **void element** (`meta`, `link`, `br`, `img`, …)
-must never open a scope. Every page Graph returns wraps its body in a `<head>`
-containing a self-closing `<meta … />`, which has no closing tag. Counting that
-as an open `meta` pushed the parser's `skipDepth` to 1 for the rest of the
-document, so the rendered Markdown was the empty string for every real page
-while the synthetic single-paragraph fixtures in the tests still passed. The
-`VOID_TAGS` set in `src/parser.js` and the `keeps the body of a page whose head
-contains void elements` test pin the behavior.
+A void element must never open a parser scope. Use `VOID_TAGS` in `src/parser.js`
+to identify elements such as `meta`, `link`, `br` and `img`. They have no closing
+tag, so incrementing `skipDepth` for one in the head can suppress the entire body.
+Keep the test `keeps the body of a page whose head contains void elements`.
+Follow the [verification requirements](testing.md#graph-and-parser-verification).
 
 ### 5.4 Changing consent
 
 ```text
 card  ──POST /api/onenote/notebooks { allowedIds }──> routes.saveNotebooks
                                                         │ service.setAllowedNotebooks
-                                                        ├─ graph.listNotebooks  (validate ids)
+                                                        ├─ graph.listNotebooks → validate ids
                                                         └─ state.writeAllowedNotebooks
 ```
 
@@ -182,8 +170,8 @@ Only this route reaches `setAllowedNotebooks`. No agent tool can.
 
 | Moment | What happens |
 | --- | --- |
-| Row activates | `resolveConfig`, `createOneNoteService`, four tool registrations, one prompt section. |
-| `webServer` becomes ACTIVE | The `ctx.inject` callback runs and registers the five routes. This can be later than row activation, because the Loader starts rows concurrently. |
+| Row activates | `resolveConfig`, `createOneNoteService`, tool registrations, one prompt section. |
+| `webServer` becomes ACTIVE | The `ctx.inject` callback runs and registers the routes. This can be later than row activation, because the Loader starts rows concurrently. |
 | Prompt is assembled | The section's text function calls `service.status()` and renders either "not connected" or the live allow-list names. |
 | Row is disabled or the profile unloads | Every `ctx.effect` disposer runs: tools, routes, and the prompt section disappear. |
 | The process restarts | Nothing is replayed from memory. Tokens and consent are re-read from `$DSH_HOME/onenote/` on the first call that needs them. |

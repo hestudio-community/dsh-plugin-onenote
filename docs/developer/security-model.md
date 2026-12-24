@@ -38,7 +38,7 @@ read it."* The model would have a tool that satisfies that instruction. With the
 tool removed, the model has no call that changes the list, and the system prompt
 tells it that widening the list is not something it can do.
 
-This is why the tool surface is four read-only tools:
+This is why the tool surface consists of read-only tools:
 
 | Tool | Reads | Can change consent |
 | --- | --- | --- |
@@ -67,9 +67,9 @@ misleading summary; the user must judge the answer.
 **Scenario.** The model calls `onenote_read_page` with an id it invented, hoping
 it belongs to an unapproved notebook.
 
-**Defence.** The id is resolved through Graph first. Either the id does not exist
-(404 → "list the notebooks again"), or it exists and its `parentNotebook.id`
-fails the allow-list check.
+**Defence.** Resolve the ID through Graph before fetching content. If Graph
+returns HTTP 404, ask the caller to list notebooks again. If the page exists,
+deny access unless its `parentNotebook.id` is on the allow-list.
 
 ### 3.3 A guessed section id
 

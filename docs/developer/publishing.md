@@ -28,23 +28,13 @@ card does not display it.
 
 `engines.dsh` and the `@deepseek-ai/dsh-tools` peer must carry the **same**
 range, and that range must spell an explicit prerelease branch for every DSH
-line the package supports:
+line the package supports. Read the current ranges from `package.json`.
 
-```text
->=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.3.0-0
-```
-
-node-semver only lets a prerelease version satisfy a range when some comparator
-on the *same* `major.minor.patch` tuple also carries a prerelease tag. A
-broad-looking `^0.2.0-0` therefore matches `0.2.0-rc.x` and `0.2.1` but
-silently drops every `0.2.1-rc.x` build — the line the harness actually ships.
-When both are installed npm answers with `ERESOLVE`, and the user has to retry
-with `--legacy-peer-deps`.
-
-To support a new DSH line, append its branch instead of widening the existing
-one — for example `|| >=0.2.2-0 <0.3.0-0` once 0.2.2 prereleases appear. The
-manifest test `the DSH ranges admit prerelease builds of the supported line`
-pins both fields and the absence of the unused peer below.
+For a prerelease to match, the matching comparator set must include a
+prerelease comparator with the same `major.minor.patch` tuple. Widening a
+stable range alone can exclude supported prereleases and cause `ERESOLVE`.
+Append a branch for each new prerelease line and verify both fields with
+`test/package.test.js`.
 
 `@deepseek-ai/cordis` is deliberately **not** declared. No Host module imports
 it: the framework is injected by the loader, not resolved by this package. An
@@ -95,8 +85,8 @@ above creates it.
 
 ## 4. Packaged contents
 
-`npm pack --dry-run` currently reports 20 files. `package.json` `files` controls
-the list; every runtime module and every display resource must appear.
+Use `npm run pack:check` to inspect the publishable files. Check the output
+against the `files` field in `package.json` and the list below.
 
 ```text
 LICENSE
@@ -141,13 +131,9 @@ third-party image hosts, so its entry points at
 https://raw.githubusercontent.com/hestudio-community/dsh-plugin-onenote/main/assets/icon-180.png
 ```
 
-The tile is drawn at roughly 96 px, so a square image is what works; 180 px
-leaves headroom for high-density screens. It carries an alpha channel, because
-the storefront background is not the icon's purple.
-
-Regenerate it whenever `icon.svg` changes. The render is done with `sharp`
-(libvips/librsvg) in a temporary directory, never from a dependency of this
-package:
+Keep the tile square and transparent for high-density displays and different
+storefront backgrounds. Regenerate it whenever `icon.svg` changes. Run `sharp`
+in a temporary directory outside the repository, never as a package dependency:
 
 ```bash
 mkdir -p /tmp/svgtool && cd /tmp/svgtool && npm init -y
@@ -199,17 +185,3 @@ dsh plugin uninstall dsh-plugin-onenote
 The bundle and its row are removed. `~/.dsh/onenote/` is **not** removed
 automatically, so a reinstall keeps the previous sign-in. Delete it by hand to
 leave no trace.
-
-## 8. Known environment constraint
-
-On the development machine used for this repository, `~/.npm` is owned by root,
-so `npm pack`, `npm view`, and `npm publish` fail with `EPERM` unless the cache
-directory is overridden:
-
-```bash
-npm_config_cache=/tmp/npmcache npm pack --dry-run
-```
-
-That is a local filesystem problem, not a package problem. Publishing is
-therefore expected to happen after
-`sudo chown -R $(id -u):$(id -g) ~/.npm`; there is no CI to publish from.

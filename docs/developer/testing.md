@@ -6,7 +6,7 @@ installed harness, and how to add a case.
 ## 1. Running
 
 ```bash
-npm test              # 99 tests
+npm test
 npm run test:watch    # watch mode
 ```
 
@@ -16,17 +16,11 @@ npm run test:watch    # watch mode
 node --import ./test/support/stub-tools.mjs --test "test/*.test.js"
 ```
 
-Requirements: Node `>=22`. No network, no installed DSH, no `npm install`. The
-package has zero runtime dependencies, and the one host-provided peer is stubbed.
+Use a Node release supported by `engines.node` in `package.json`. The suite
+stubs the Host peer and needs no network, installed DSH or `npm install`.
 
-The explicit `test/*.test.js` glob is required, not decorative. A bare
-`node --test` also executes every `.mjs` file under `test/` as a test file:
-`test/support/stub-tools.mjs`, `test/support/define-tool-stub.mjs`, and
-`test/support/schema.js` are each counted as a passing entry, so the run reports
-101 tests instead of 98 and hides which files actually contain suites. Those
-helpers are fixtures, not suites; a helper that threw while being imported would
-turn the run red for no reason. The glob keeps the count honest and the helpers
-out of the runner.
+Keep the explicit `test/*.test.js` glob. Default discovery can run support
+modules as standalone tests and inflate the reported total.
 
 ## 2. Why a peer stub is necessary
 
@@ -45,17 +39,17 @@ excluded from the published package by `files`.
 
 ## 3. Layout
 
-| File | Covers | Tests |
-| --- | --- | --- |
-| `test/parser.test.js` | HTML → Markdown: headings, lists, tables, code, links, entities, truncation, malformed input, and void elements inside `<head>`. | 17 |
-| `test/permissions.test.js` | Allow-list storage, id normalization, denial messages, state files and their mode. | 8 |
-| `test/config.test.js` | Defaults, validation, warnings, clamping, non-object input. | 6 |
-| `test/service.test.js` | Every operation against a mocked Graph: sign-in, polling, token lapse, consent, browse, search, read, refusals, the `$expand` shape, and the OData rejection path. | 22 |
-| `test/routes.test.js` | The five HTTP routes against a fake request/response pair. | 11 |
-| `test/tools.test.js` | The four tool definitions, their argument mapping, and their renderers. | 10 |
-| `test/schema.test.js` | Every output schema and every real result against the host's JSON Schema subset. | 4 |
-| `test/client.test.js` | The browser bundle: loader contract, slot registration, dictionaries, theme tokens. | 11 |
-| `test/package.test.js` | Manifest integrity: exports, `files`, `engines`, locale metadata, icon, repository URLs. | 8 |
+| File | Covers |
+| --- | --- |
+| `test/parser.test.js` | HTML → Markdown: headings, lists, tables, code, links, entities, truncation, malformed input, and void elements inside `<head>`. |
+| `test/permissions.test.js` | Allow-list storage, id normalization, denial messages, state files and their mode. |
+| `test/config.test.js` | Defaults, validation, warnings, clamping, non-object input. |
+| `test/service.test.js` | Every operation against a mocked Graph: sign-in, polling, token lapse, consent, browse, search, read, refusals, the `$expand` shape, and the OData rejection path. |
+| `test/routes.test.js` | The HTTP routes against a fake request/response pair. |
+| `test/tools.test.js` | The tool definitions, their argument mapping, and their renderers. |
+| `test/schema.test.js` | Every output schema and every real result against the host's JSON Schema subset. |
+| `test/client.test.js` | The browser bundle: loader contract, slot registration, dictionaries, theme tokens. |
+| `test/package.test.js` | Manifest integrity: exports, `files`, `engines`, locale metadata, icon, repository URLs. |
 
 Support files:
 
@@ -120,8 +114,8 @@ results are built through a `compact()` helper that drops undefined fields.
    parsed URL.
 5. Assert on observable behavior and on the message a user would read, not on
    internal call order.
-6. Run `npm test`; the count in `AGENTS.md` and this document must be updated in
-   the same change.
+6. Run `npm test`. Use the runner output for the current test count and
+   update the coverage table when the suite layout changes.
 
 ## 7. What the suite does not cover
 
@@ -130,23 +124,24 @@ results are built through a `compact()` helper that drops undefined fields.
 | The card's visual result | The suite runs in Node, with no browser. | Open *Settings → Plugins → OneNote*. |
 | A real Graph round trip | The suite holds no credentials. | Sign in once in the running app. |
 | Token refresh against the live endpoint | Same. | Let a token expire, then read a page. |
-| Graph's real OData parser | The fake Graph models the one rejection that matters (a nested `select` in `$expand`), not the whole grammar. | Call `onenote_read_page` on a real page; a 400 with *Parsing OData Select and Expand failed* means an `$expand` gained a nested `select`. |
+| Graph query syntax | The mock rejects nested `select` in `$expand` but does not validate the full OData grammar. | Read an allowed page and check the returned content. |
 | Installation into a profile | Requires a harness. | `dsh plugin install <path>` and confirm the row activates. |
 
 The last row matters: `application: applied` from the plugin manager is the
 authoritative signal that a change is live, and it is not reproducible in a unit
 test.
 
-The fourth row is why the fake Graph now rejects a nested `select` in `$expand`
-with the same 400 body the live service returns. Until it did, the fake returned
-the parent objects whatever the query said, so a malformed `$expand` passed all
-95 tests and failed every read on a real account. The suite still asserts the
-*shape* of `$expand` (`page queries expand the parent without a nested select`)
-so a failure names the defect instead of only reporting a 400.
+## Graph and parser verification
 
-A `Host` change is live only after DeepSeek Harness restarts. The profile links
-the package (`link:/path/to/dsh-plugin-onenote`), so no reinstall is needed, but
-Node caches the modules: the running process keeps the module it imported, so a
-test that passes in the repository can still fail in a running session. This was
-measured, not assumed: an edit to `src/tools.js` was still absent from a live
-tool answer several minutes after it was written.
+When changing either OneNote expansion queries or HTML rendering, test with
+a complete HTML document containing a head, a void element in the head and
+visible body text. Verify that the rendered Markdown retains the text.
+
+In `test/service.test.js`, check page queries and section ownership separately.
+Keep the mock HTTP 400 response for nested projections and the assertion in
+`page queries expand the parent without a nested select`.
+
+For either change, also verify the affected path once against a live account
+using an allowed notebook. Restart DeepSeek Harness after Host edits so the
+process loads the updated modules. A profile linked to the edited checkout
+does not need a reinstall.
