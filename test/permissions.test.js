@@ -78,14 +78,16 @@ test('clearing removes consent but keeps the file readable', () => withHome(asyn
   assert.equal(perms.hasConsent(), false);
 }));
 
-test('state is written under $DSH_HOME/onenote with private permissions', () => withHome(async () => {
+test('state is written under $DSH_HOME/onenote with mode 0600 on POSIX', () => withHome(async () => {
   const perms = await load();
   const state = await loadState();
   perms.setAllowedNotebooks([{ id: 'NB-1', name: 'Work' }]);
   assert.equal(state.dataDir(), join(process.env.DSH_HOME, 'onenote'));
   const { statSync } = await import('node:fs');
-  const mode = statSync(join(state.dataDir(), 'settings.json')).mode & 0o777;
-  assert.equal(mode, 0o600);
+  const settings = statSync(join(state.dataDir(), 'settings.json'));
+  assert.ok(settings.isFile());
+  // Windows stat synthesizes permission bits; they do not describe the file ACL.
+  if (process.platform !== 'win32') assert.equal(settings.mode & 0o777, 0o600);
 }));
 
 test('tokens round-trip and an empty file reads as signed out', () => withHome(async () => {
